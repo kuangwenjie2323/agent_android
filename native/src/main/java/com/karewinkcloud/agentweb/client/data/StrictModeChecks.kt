@@ -8,6 +8,7 @@ import android.os.strictmode.DiskWriteViolation
 import android.os.strictmode.LeakedClosableViolation
 import android.os.strictmode.NetworkViolation
 import android.os.strictmode.Violation
+import androidx.annotation.RequiresApi
 import java.util.concurrent.Executor
 
 private const val APP_PACKAGE = "com.karewinkcloud.agentweb.client"
@@ -93,6 +94,7 @@ internal fun installStrictMode() {
     }
 }
 
+@RequiresApi(Build.VERSION_CODES.P)
 private fun threadType(violation: Violation): String = when (violation) {
     is DiskReadViolation -> "disk read"
     is DiskWriteViolation -> "disk write"

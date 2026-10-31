@@ -7,6 +7,7 @@ import okio.Buffer
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.rules.TemporaryFolder
+import java.net.InetAddress
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -17,9 +18,11 @@ class AppSupportTest {
     private lateinit var server: MockWebServer
     private lateinit var support: HttpAppSupport
 
+    // Pin to one loopback address: where "localhost" also resolves to ::1 (as on macOS), the resend after
+    // a dropped connection goes to the other address, which nothing listens on.
     @Before fun setup() {
-        server = MockWebServer().apply { start() }
-        val http = HttpAgentRepository(server.url("/").toString().trimEnd('/'), TokenProvider { "test-token" })
+        server = MockWebServer().also { it.start(InetAddress.getByName("127.0.0.1"), 0) }
+        val http = HttpAgentRepository("http://127.0.0.1:${server.port}", TokenProvider { "test-token" })
         support = HttpAppSupport(http, now = { 1_791_995_412_000L }, random = { "ab12cd34" })
     }
     @After fun cleanup() { server.shutdown() }
