@@ -139,13 +139,24 @@ class ComfyViewModelTest {
         assertFalse(vm.state.value.polling); assertEquals(1, repo.submissions.size)
     }
     @Test fun recommendationsDebounceNeverApplyAndHideOnFailure() = modelTest {
-        runCurrent(); vm.prompt("mount"); advanceTimeBy(500); vm.prompt("mountain"); advanceTimeBy(699); runCurrent()
+        runCurrent(); vm.prompt("mount"); advanceTimeBy(1_000); vm.prompt("mountain"); advanceTimeBy(1_499); runCurrent()
         assertEquals(0, repo.recommendations)
         advanceTimeBy(1); runCurrent(); assertEquals(1, repo.recommendations)
         assertEquals("image", vm.state.value.workflowId); assertEquals("video", vm.state.value.suggestions.single().workflowId)
         vm.choose("video"); assertEquals("video", vm.state.value.kind); assertTrue(vm.state.value.suggestions.isEmpty())
-        vm.prompt(""); vm.prompt("new creation"); repo.recommendFails = true; advanceTimeBy(700); runCurrent()
+        vm.prompt(""); vm.prompt("new creation"); repo.recommendFails = true; advanceTimeBy(1_500); runCurrent()
         assertTrue(vm.state.value.suggestions.isEmpty()); assertNull(vm.state.value.error); assertTrue(vm.state.value.canSubmit)
+    }
+    @Test fun theSameAdviceIsNotAskedForAgain() = modelTest {
+        runCurrent(); vm.prompt("mountain"); advanceTimeBy(1_500); runCurrent(); assertEquals(1, repo.recommendations)
+        // Back to the screen with the same text: the kept advice shows at once, no new model call.
+        vm.setForeground(false); vm.setForeground(true); runCurrent()
+        assertEquals("video", vm.state.value.suggestions.single().workflowId)
+        // A change undone is the same question.
+        vm.prompt("mountains"); vm.prompt("mountain"); advanceTimeBy(1_500); runCurrent()
+        assertEquals(1, repo.recommendations); assertEquals("video", vm.state.value.suggestions.single().workflowId)
+        // New text is a new question.
+        vm.prompt("a river"); advanceTimeBy(1_500); runCurrent(); assertEquals(2, repo.recommendations)
     }
     @Test fun composingDoesNotSendRecommendationOrReplaceManualSelection() = modelTest {
         runCurrent(); vm.prompt("中国山水", composing = true); advanceTimeBy(1000); runCurrent(); assertEquals(0, repo.recommendations)

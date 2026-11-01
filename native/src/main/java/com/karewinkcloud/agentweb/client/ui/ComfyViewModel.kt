@@ -60,6 +60,9 @@ class ComfyViewModel(private var repository: ComfyRepository, private var pendin
     private var manualChannel = false
     private var loadingJob: Job? = null
     private var recommendationJob: Job? = null
+    /** The last advice and the prompt and channel it answered. Each ask is a model call on the server: the
+     *  10-31 log had 40 in five minutes, mostly the same text asked again on return or after a pause. */
+    private var lastAdvice: Triple<String, String, List<ComfySuggestion>>? = null
     private var resourceJob: Job? = null
     private var pollJob: Job? = null
     private var checkJob: Job? = null
@@ -109,6 +112,7 @@ class ComfyViewModel(private var repository: ComfyRepository, private var pendin
         repository = source; pendingStore = store
         loadingJob = null; recommendationJob = null; resourceJob = null; pollJob = null; checkJob = null
         manualWorkflow = false; manualChannel = false; observed.clear(); lastPolled = null; failedChecks = 0; loadedAt = 0L
+        lastAdvice = null
         mutable.value = ComfyState(signInRequired = blocked)
         observeAuth()
         if (foreground) refresh()
@@ -240,19 +244,25 @@ class ComfyViewModel(private var repository: ComfyRepository, private var pendin
         recommendationJob?.cancel()
         val current = state.value; val prompt = current.prompt.trim()
         if (!foreground || !current.initialized || current.signInRequired || manualWorkflow || prompt.codePointCount(0, prompt.length) !in 4..2000) return
+        lastAdvice?.takeIf { it.first == prompt && it.second == current.channel }?.let { showAdvice(it.third); return }
         val owner = epoch; val source = repository
         recommendationJob = viewModelScope.launch {
-            delay(700)
+            // Ask once typing has paused, not at every short stop.
+            delay(1_500)
             try {
                 val suggestions = source.recommend(prompt, current.channel)
+                if (owner == epoch) lastAdvice = Triple(prompt, current.channel, suggestions)
                 if (owner == epoch && !manualWorkflow && prompt == state.value.prompt.trim() && current.channel == state.value.channel) {
-                    mutable.update { now -> now.copy(suggestions = suggestions.filter { suggestion -> now.workflows.any {
-                        it.id == suggestion.workflowId && it.channel == now.channel && it.availability(now.resources).kind == ComfyAvailabilityKind.AVAILABLE
-                    } }) }
+                    showAdvice(suggestions)
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* Optional advice fails open. */ }
         }
+    }
+    private fun showAdvice(suggestions: List<ComfySuggestion>) {
+        mutable.update { now -> now.copy(suggestions = suggestions.filter { suggestion -> now.workflows.any {
+            it.id == suggestion.workflowId && it.channel == now.channel && it.availability(now.resources).kind == ComfyAvailabilityKind.AVAILABLE
+        } }) }
     }
     fun ensureResources(force: Boolean = false) {
         if (!foreground || state.value.signInRequired || !state.value.workflows.any { workflow -> workflow.channel == "cloud_gpu" &&
