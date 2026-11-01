@@ -682,6 +682,15 @@ class AgentViewModelTest {
         assertNull(vm.state.value.conversations.last().messageCount)
         assertEquals(2, vm.state.value.sections.sumOf { it.conversations.size })
     }
+    @Test fun aRowTheServerSummedUpWinsOverAKeptPreviewAndNeedsNoRead() = modelTest {
+        runCurrent()
+        // A saved row from the per-row reads of an older server: empty preview, same updated_at as now.
+        repo.cached = listOf(conversation("one").copy(messageCount = 38, preview = ""))
+        repo.list = listOf(conversation("one").copy(messageCount = 38, preview = "oi"))
+        vm.refresh(); runCurrent()
+        assertEquals("oi", vm.state.value.conversations.single().preview)
+        assertTrue(repo.previewCalls.isEmpty())
+    }
     @Test fun replyKeepsCapturedModelWhenPickerChangesMidTurn() = modelTest {
         runCurrent()
         repo.models = listOf("model", "next")

@@ -127,6 +127,25 @@ class RichFeaturesTest {
         assertEquals("deepseek-flash", compactModelLabel("deepseek-flash"))
         assertEquals("snake_case", plainPreview("`snake_case`"))
     }
+    @Test fun aListRowCarriesItsPreviewAndAnUntitledChatItsFirstWords() {
+        val row = Conversation.from(buildJsonObject {
+            put("id", "c"); put("title", "New Chat"); put("message_count", 7)
+            put("last_message_text", "# Plan\n\n**Done** with [the trip](https://example.test)")
+            put("first_user_text", "plan the trip to Kyoto")
+        })
+        assertEquals(7, row.messageCount)
+        assertEquals("Done with the trip", row.preview)
+        assertEquals("plan the trip to Kyoto", row.title)
+        // A titled chat keeps its title; a cached row's ready preview wins over raw text.
+        val titled = Conversation.from(buildJsonObject {
+            put("id", "c"); put("title", "Kyoto"); put("first_user_text", "plan"); put("last_message_preview", "kept")
+            put("last_message_text", "ignored")
+        })
+        assertEquals("Kyoto", titled.title); assertEquals("kept", titled.preview)
+        assertEquals(titled, Conversation.from(titled.cacheJson()))
+        // An older server sends neither: the row asks for its preview as before.
+        assertNull(Conversation.from(buildJsonObject { put("id", "c") }).messageCount)
+    }
     @Test fun reconnectBackoffIsCappedAndHttpRejectionsStopRetries() {
         assertEquals(listOf(500L, 1000L, 2000L, 4000L, 8000L, 16000L, 30000L), (1..7).map { ReconnectPolicy.delayMillis(it) })
         assertEquals(30000, ReconnectPolicy.delayMillis(Int.MAX_VALUE))

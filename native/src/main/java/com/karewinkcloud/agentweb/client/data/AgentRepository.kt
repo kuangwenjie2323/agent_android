@@ -307,7 +307,7 @@ class HttpAgentRepository(
             }
         } catch (e: Exception) { destination.delete(); throw e }
     }
-    override suspend fun agents() = json("/api/agents").let { data ->
+    override suspend fun agents() = conditionalJson("/api/agents").let { data ->
         data.objects("agents").map(Agent::from).also { runCatching { saveSnapshot("agents", data) } }
     }
     override suspend fun cachedAgents(): List<Agent> = runCatching {
@@ -337,14 +337,17 @@ class HttpAgentRepository(
             }
         } catch (e: Exception) { destination.delete(); throw e }
     }
-    /** The last list and its ETag. An open chat re-reads the list every few seconds to notice turns started
-     *  elsewhere; an unchanged list then comes back as a 304. Memory only: a new process asks once in full. */
-    @Volatile private var savedList: SavedPage? = null
-    override suspend fun conversations(): List<Conversation> {
-        val (list, etag) = conditionalPage("/api/chat/conversations", savedList) {}
-        savedList = SavedPage(list, etag)
-        return list.objects("conversations").map(Conversation::from)
+    /** The last answer and ETag per path for what the app re-reads all the time (the list every few seconds while
+     *  a chat is open; agents, projects and archive with it): unchanged, each comes back as a 304. Memory only: a
+     *  new process asks once in full. */
+    private val savedReads = java.util.concurrent.ConcurrentHashMap<String, SavedPage>()
+    private suspend fun conditionalJson(path: String): JsonObject {
+        val (page, etag) = conditionalPage(path, savedReads[path]) {}
+        savedReads[path] = SavedPage(page, etag)
+        return page
     }
+    override suspend fun conversations(): List<Conversation> =
+        conditionalJson("/api/chat/conversations").objects("conversations").map(Conversation::from)
     // Last-known responses, one folder per server + credential so another account never sees
     // them; other accounts' folders are removed on save. Besides the lists, the newest page of
     // up to 40 chats is kept in the app's private storage for this server and credential; sign-out
@@ -425,7 +428,7 @@ class HttpAgentRepository(
         if (choice.model.isNotBlank()) put("model", choice.model)
         if (projectId != null) put("projectId", projectId)
     }))
-    override suspend fun projects() = json("/api/chat/projects").objects("projects").mapNotNull(Project::from).distinctBy { it.id }
+    override suspend fun projects() = conditionalJson("/api/chat/projects").objects("projects").mapNotNull(Project::from).distinctBy { it.id }
     override suspend fun registerProject(root: String, name: String): Project {
         val response = json("/api/chat/projects", buildJsonObject {
             put("root", root.trim()); if (name.isNotBlank()) put("name", name.trim())
@@ -467,6 +470,17 @@ class HttpAgentRepository(
             (cursor?.let { "&messageCursor=$it" } ?: "")
         if (cursor != null) return ConversationDetail.from(jsonBody(path, onBody = { bytes = it.toByteArray(Charsets.UTF_8).size }))
             .also { it.pageBytes = bytes }
+        // A background warm-up and an open of the same chat share one read: a cancelled warm-up's request had
+        // already left, so the open asked again (7c95273c: two 142 KB reads in one second). The read runs on in
+        // its own scope, so a caller that gives up never wastes it.
+        val shared = newestPages.computeIfAbsent(id) { pageScope.async { newestPage(id, path) } }
+        shared.invokeOnCompletion { newestPages.remove(id, shared) }
+        return shared.await()
+    }
+    private val newestPages = java.util.concurrent.ConcurrentHashMap<String, Deferred<ConversationDetail>>()
+    private val pageScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private suspend fun newestPage(id: String, path: String): ConversationDetail {
+        var bytes = 0
         // The newest page goes out with the ETag of the copy on disk: an unchanged long chat then costs a
         // 304 instead of its whole page again (chat 7c95273c: 667 KB, 1.2-1.4 s on every open).
         val saved = savedChatPage(id)
@@ -529,7 +543,7 @@ class HttpAgentRepository(
         // The chat is gone on the server; its cached page must not bring it back.
         withContext(Dispatchers.IO) { chatPageFile(id)?.delete() }
     }
-    override suspend fun archiveInfo() = ArchiveInfo.from(json("/api/chat/archive"))
+    override suspend fun archiveInfo() = ArchiveInfo.from(conditionalJson("/api/chat/archive"))
     override suspend fun memory() = MemoryOverview.from(json("/api/memory"))
     override suspend fun memoryFile(file: String) = json("/api/memory/${segment(file)}").string("text").orEmpty()
     override suspend fun consolidateMemory() { json("/api/memory/consolidate", buildJsonObject { }) }

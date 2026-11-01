@@ -464,6 +464,27 @@ class RepositoryTest {
         repo.detail("conversation")
         assertEquals("W/\"v1\"", next().getHeader("If-None-Match"))
     }
+    @Test fun aWarmUpAndAnOpenOfTheSameChatShareOneRead() = runBlocking {
+        val repo = cachedRepo()
+        server.enqueue(json(page("conversation", listOf("1"))).setBodyDelay(300, TimeUnit.MILLISECONDS))
+        val warm = async(Dispatchers.IO) { repo.detail("conversation") }
+        delay(50)
+        val open = async(Dispatchers.IO) { repo.detail("conversation") }
+        assertEquals(warm.await(), open.await())
+        assertEquals(1, server.requestCount)
+        // Once it has landed the next open reads again (with the saved page's tag).
+        server.enqueue(MockResponse().setResponseCode(304))
+        repo.detail("conversation")
+        assertEquals(2, server.requestCount)
+    }
+    @Test fun aWarmUpGivenUpStillLandsForTheOpenThatFollows() = runBlocking {
+        val repo = cachedRepo()
+        server.enqueue(json(page("conversation", listOf("1"))).setBodyDelay(300, TimeUnit.MILLISECONDS))
+        val warm = launch(Dispatchers.IO) { repo.detail("conversation") }
+        delay(50); warm.cancelAndJoin()
+        assertEquals(listOf("1"), repo.detail("conversation").messages.map { it.text })
+        assertEquals(1, server.requestCount)
+    }
     @Test fun anUnchangedListIsAskedForByItsEtagAndReadFromMemory() = runBlocking {
         val list = "{\"conversations\":[{\"id\":\"c1\",\"title\":\"One\"}],\"archived\":0}"
         server.enqueue(json(list).addHeader("ETag", "W/\"l1\""))

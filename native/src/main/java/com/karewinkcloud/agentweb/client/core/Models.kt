@@ -107,15 +107,20 @@ data class Conversation(
         })
     }
     companion object {
+        /** A row of the list. The server adds message_count, last_message_text and, for an untitled chat,
+         *  first_user_text, which used to cost one request per row (a cached row has last_message_preview). */
         fun from(j: JsonObject) = Conversation(
-            j.string("id").orEmpty(), j.string("title").orEmpty().ifBlank { "New chat" },
+            j.string("id").orEmpty(), j.string("title").orEmpty().let { title ->
+                j.string("first_user_text")?.takeIf { title.isBlank() || title.equals("New chat", true) } ?: title
+            }.ifBlank { "New chat" },
             j.boolean("pinned") == true, j.boolean("active") == true, j.boolean("starting") == true,
             j.string("controlId"), j.obj("project")?.string("name"),
             ModelChoice(j.string("agent").orEmpty(), j.string("model").orEmpty(), j.string("effort"),
                 j.string("perm_mode") ?: "auto", j.string("execution_mode") ?: "standard"),
             j.string("controlKind") == "codexNative",
             j.long("updated_at") ?: j.long("created_at") ?: 0,
-            j.long("message_count")?.toInt(), j.string("last_message_preview").orEmpty(),
+            j.long("message_count")?.toInt(),
+            j.string("last_message_preview") ?: j.string("last_message_text")?.let(::plainPreview).orEmpty(),
             j.obj("project")?.string("id"), ConversationLineage.from(j.obj("lineage")),
             waitingInput = j.boolean("waiting_input") == true,
             archived = j.long("archived_at") != null,

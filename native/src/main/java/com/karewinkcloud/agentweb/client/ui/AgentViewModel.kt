@@ -274,10 +274,7 @@ class AgentViewModel(
                         effort = if (valid.supportsEffort) old.choice.effort else null,
                     )
                     old.copy(conversations = withPending(conversations.getOrNull()?.map { row ->
-                        previews[row.id]?.takeIf { it.updatedAt == row.updatedAt && !row.running }?.let {
-                            row.copy(preview = it.preview, messageCount = it.messageCount,
-                                title = if (row.title.isBlank() || row.title.equals("New chat", true)) it.title else row.title)
-                        } ?: row
+                        withKeptPreview(row)
                     } ?: old.conversations, old.conversations), agents = choices,
                         choice = choice, refreshing = false,
                         projects = if (projectOwner == projectVersion) projectResult.getOrNull()?.let(old.projects::refreshed) ?: old.projects else old.projects,
@@ -291,6 +288,16 @@ class AgentViewModel(
         }
     }
 
+    /** A row with the preview fetched for it earlier, while that is still current. A row the server already
+     *  summed up (message count and words, servers since 2026-11-01) is newer than any kept preview. */
+    private fun withKeptPreview(row: Conversation): Conversation {
+        if (row.messageCount != null) return row
+        return previews[row.id]?.takeIf { it.updatedAt == row.updatedAt && !row.running }?.let {
+            row.copy(preview = it.preview, messageCount = it.messageCount,
+                title = if (row.title.isBlank() || row.title.equals("New chat", true)) it.title else row.title)
+        } ?: row
+    }
+
     /**
      * Only the chat rows, quietly: while a chat runs or waits on the user, the list keeps its statuses current
      * the way the session list in Claude's desktop app does (a full refresh also reloads models and projects).
@@ -302,10 +309,7 @@ class AgentViewModel(
             val rows = try { source.conversations() } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
             if (owner != epoch) return@launch
             mutable.update { old -> old.copy(conversations = rows.map { row ->
-                previews[row.id]?.takeIf { it.updatedAt == row.updatedAt && !row.running }?.let {
-                    row.copy(preview = it.preview, messageCount = it.messageCount,
-                        title = if (row.title.isBlank() || row.title.equals("New chat", true)) it.title else row.title)
-                } ?: row
+                withKeptPreview(row)
             }) }
             loadPreviews()
         }
@@ -389,7 +393,10 @@ class AgentViewModel(
                     }
                     if (owner != epoch || state.value.chat?.conversation?.id == id) continue
                     val detail = source.detail(id)
-                    if (owner == epoch && !chatCache.containsKey(id)) chatCache[id] = CachedChat(detail.messages, detail.olderCount, detail.nextCursor)
+                    // The fresh page replaces the saved one it was compared against; keeping the saved copy made a
+                    // later open show it first and swap to the new page a moment after.
+                    if (owner == epoch && state.value.chat?.conversation?.id != id)
+                        chatCache[id] = CachedChat(detail.messages, detail.olderCount, detail.nextCursor)
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { }
             }
         }
