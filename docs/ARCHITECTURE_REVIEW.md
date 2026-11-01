@@ -88,3 +88,74 @@ where they test only it; no screen file changes; one task at a time, reviewed an
 5. ChatStream and ChatControls together (they share the open chat's lifecycle; the riskiest step, last).
 
 Not to do in the split: changing behaviour, renaming state fields the UI reads, or touching the repository.
+
+## Review, 2026-11-01 (after the move to the Mac)
+
+Reviewed by Claude from agent_android 708183d and workagent f0cb581, the nginx and AgentWeb logs of 2026-11-01
+(377 phone requests), the phone's upload of 2026-10-31 and release run 437757. The whole stack now runs on one
+MacBook Pro: Cloudflare tunnel → nginx edge (passkey check through kare-access) → AgentWeb (stdlib
+ThreadingHTTPServer, SQLite in WAL mode, an event journal per run, agents as Claude Code CLI processes on DeepSeek),
+started by launchd.
+
+### What holds up
+
+| Area | Evidence |
+|---|---|
+| History protocol | Journal with resumable sequence numbers, merged replay (T4), outline pages (T5), chat pages on disk (T1) and now page ETags: a cold open shows content at 0 ms from memory or ~65 ms from disk; 69 of today's 101 chat-page requests were 304s with no body |
+| Network health | Run 437757 on Wi-Fi + VPN: 0 failed requests, 0 stream reconnects, average 646-711 ms, p95 969-1665 ms (420317 baseline 0.9 s / 2.6 s) |
+| Stability | No crash since 422033; StrictMode reports only the 33 known start-up disk accesses; PSS 172-180 MB |
+| Security | Only the tunnel reaches the edge; passkeys at the edge; every private directory opened without following symlinks; Git sandboxed on both systems (bwrap, Seatbelt) |
+| Tests | 444 app unit tests, 1276 server tests passing on the Mac, a phone release check run by DeepSeek and reviewed by Claude |
+
+### Risks and costs, most important first
+
+| # | Finding | Evidence | Effect |
+|---|---|---|---|
+| R1 | One machine holds everything, with no copy elsewhere | `chat.db` 33 MB; 35 hand-made copies (731 MB) next to it on the same disk, the newest from 10-19; R2 credentials exist but nothing is backed up there; the Linux disk is the only other copy and is being retired | A disk failure or a lost laptop loses every chat, memory and project state |
+| R2 | The laptop is the server | `sleep 0` is set, but a closed lid without an external display still sleeps the Mac; a restart takes the service down until login (the 10-20 outage on Linux was the same kind) | Outages the phone can only report as "computer unreachable" |
+| R3 | An open chat polls the whole list every 6 s | `awaitServerActivity` reads `/api/chat/conversations` to watch one row: 102 full responses today, all 200 | A round trip every 6 s over the tunnel for a 2.5 KB answer that is almost always the same |
+| R4 | The list needs one request per row for its previews | `loadPreviews`: 39 `?messageLimit=1` requests today, three at a time | The list fills in over several round trips |
+| R5 | Agents, archive and projects are reloaded together every ~24 s | 28 requests each today, all 200 | Steady background traffic for data that changes rarely |
+| R6 | Comfy advice and catalog are recomputed constantly | 10-31 upload: 40 recommendation calls in 5 min (each a model call, 13 cancelled): every pause in typing and every return to the screen asks again, with no cache. `/api/comfy/workflows` starts the plugin process on every call: 1.2-3.5 s each, 9 calls today | Model cost and a slow 创作 tab |
+| R7 | A chat opened for the first time is fetched twice; a cold start can show an older copy first | Two identical 142 KB requests in one second for 7c95273c; F15: `changed` true with source `memory`, replaced after 545 ms although the warm-up had already fetched the new page | Wasted bytes; a visible swap |
+| R8 | Logs grow without limit | `nginx-access.log` 14.5 MB, `agentweb.log` 6.7 MB, no rotation | Disk use and slow log reading over months |
+| R9 | Leftovers from Linux | The tunnel still routes harness, pi and proxy to services that do not run here (harness answers 502); the Codex daemon is off (no Codex CLI on the Mac); README says 0.5.0, the app is 0.8.0 | Dead public hostnames; a provider missing from the agent list |
+| R10 | Large files keep collecting features | `AgentViewModel.kt` 1,526 lines and 104 functions (split step 1 of 5 done); server `git_status.py` 2,023, `comfy_studio.py` 1,660, `agent_server.py` 1,415 | Changes collide; reviews get harder |
+| R11 | Nothing runs the tests automatically, and the server port was only tested on macOS | Both repositories are on GitHub without CI | A Linux regression or a missed test run goes unnoticed |
+
+Not a problem, for the record: `POST /api/chat/message` shows p50 8 s and p95 35 s in the server log because the
+response is the turn's own event stream; the first event comes after ~1 s and the first text after 1.6-3.7 s (the
+model).
+
+### Plan
+
+| Step | Change | Size | Expected |
+|---|---|---|---|
+| O1 | List ETag: `_list_conv` sets the conditional flag; the repository sends If-None-Match for the list | Small, same mechanism as the page ETag | The 6 s watch and list refreshes become 304s |
+| O2 | Comfy: the server keeps the workflow list until the catalog files change; the app caches advice per (prompt, channel), waits longer before asking and does not ask again on return | Small | Workflows in milliseconds; a fraction of the model calls |
+| O3 | Nightly SQLite backup to a private R2 bucket (online `.backup`, keep 14) and a decision on the 35 local copies | Small; deleting the local copies is the user's call | A copy that survives the laptop |
+| O4 | Log rotation for nginx and AgentWeb (newsyslog or the launcher) | Small | Bounded logs |
+| O5 | Previews in the list response; the warm-up shares its fetch with an open in flight and updates memory | Medium, server and app | No N+1 requests; no double fetch; no swap |
+| O6 | Agents/archive/projects: ETags or a slower refresh | Small | Less background traffic |
+| O7 | CI on GitHub: app unit tests and lint; server `run_tests.py` on macOS and Ubuntu | Small | Every push tested on both systems |
+| O8 | Continue the AgentViewModel split (steps 2-5) | Large, already designed above | Smaller owners |
+| O10 | Attention first: the list starts with the chats that wait on the user (a question, a result to review, a failure), and a notification goes out only then | Medium, server and app | What needs a person is seen first; no other interruptions |
+| O11 | Background work has a limit: a long shell command moves to the background so a mid-turn message lands at the next step, and background jobs left after a turn stop after 30 minutes with a note of what was stopped | Medium, server (runner) | No job runs on unseen; steering lands sooner |
+| O12 | Chat state as one stage table (needs you / queued / working / idle / failed), first matching row wins, used by the server payload and the app alike | Small to medium | One meaning for every status label |
+| O13 | Check the queue and journal against the outbox pattern: a message's receipt and its pending effect written in one transaction | Small, review first | No lost or doubled send after a crash |
+| O14 | A repository agent on Claude Code (not DSH) for agent_android and kare-claw: answers when asked in an issue or pull request, runs the tests, proposes a change, and otherwise stays quiet | Medium | Routine fixes and checks without opening a session |
+| O9 | Decisions for the user: the tunnel's dead routes (DSH is not used, so harness can go), Codex on the Mac, an always-on setup (lid, power, auto-login) | - | - |
+
+O10-O13 take ideas from deepseek-ai/dsh-superagent-prototype (MIT, a research prototype for a GitHub and Feishu
+team agent on DeepSeek Harness): take as little of a person's attention as possible, a panel of only what needs a
+person, a 5 s foreground limit with a 30 min cap on background jobs, ticket stages as a first-match table, and an
+outbox. Its code is not used; O14 is built on Claude Code instead of DeepSeek Harness.
+
+### Done on 2026-11-01
+
+| Step | Commits | Measured |
+|---|---|---|
+| O1 list ETag | agent_android and workagent, 2026-11-01 | Build 438353 on the phone: after the first 200, every 6 s list read was `304 0` |
+| O2 Comfy caches | same day | The plugin lists workflows once until its files change (829 ms cold, then 3-4 ms); advice is asked once per prompt and channel, 1.5 s after typing stops |
+| O3 backup | workagent ops/agentweb-db-backup.py; launchd com.karewinkcloud.workagent-nightly at 04:30 | 8.5 MB gzip in the private bucket agentweb-backups (anonymous GET refused); restored copy passes integrity_check with the live counts (92 chats, 837 messages); the 35 local copies (731 MB) removed |
+| O4 log rotation | the launcher's `nightly` step | Logs over 10 MB rotate to five gzip generations; nginx keeps writing after the copy-truncate |
