@@ -148,6 +148,7 @@ class AgentViewModel(
         /** Whether the fresh page came as an outline, and its size in bytes. */
         var outline: Boolean? = null
         var pageBytes: Int? = null
+        var notModified: Boolean? = null
         var written = false
     }
     /** The chat open being measured; one line per open (see [writeOpenReport]). */
@@ -547,7 +548,7 @@ class AgentViewModel(
             "firstContentMs" to report.firstContentAt?.let { it - report.startedAt },
             "freshMs" to report.freshAt?.let { it - report.startedAt },
             "changed" to report.changed,
-            "outline" to report.outline, "pageBytes" to report.pageBytes,
+            "outline" to report.outline, "pageBytes" to report.pageBytes, "notModified" to report.notModified,
             "firstVisible" to report.firstVisible, "total" to report.total)
         if (openReport === report) openReport = null
     }
@@ -941,6 +942,7 @@ class AgentViewModel(
                         open.freshAt = now
                         open.outline = detail.outline
                         open.pageBytes = detail.pageBytes
+                        open.notModified = detail.notModified
                         // The first layout is usually known by now; otherwise let the screen report it,
                         // with a fallback so leaving the chat at once still leaves the line in the log.
                         if (open.firstVisible != null || messages.isEmpty()) writeOpenReport(open) else {

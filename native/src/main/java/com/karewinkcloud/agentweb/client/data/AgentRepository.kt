@@ -110,6 +110,8 @@ private const val MAX_FILE_BYTES = 21L * 1024 * 1024
 private const val MAX_CHAT_PAGES = 40
 /** A first page bigger than this is not kept: it would spend more disk than it saves time. */
 private const val MAX_CHAT_PAGE_BYTES = 3L * 1024 * 1024
+/** The saved page's own key for its ETag; the server's page never has a top-level field by that name. */
+private const val ETAG_KEY = "_etag"
 
 /** Whether a request may share a pooled connection: reads to an HTTPS origin only. */
 internal fun reusesConnection(origin: String, read: Boolean) = read && origin.startsWith("https://", ignoreCase = true)
@@ -227,6 +229,22 @@ class HttpAgentRepository(
 
     internal suspend fun json(path: String, body: JsonObject? = null, timeoutSeconds: Long? = null): JsonObject =
         jsonBody(path, body, timeoutSeconds)
+
+    /** A GET that names [saved]'s ETag: a 304 gives back [saved] itself, anything else is read like [jsonBody]. */
+    private suspend fun conditionalPage(path: String, saved: SavedPage?, onBody: (String) -> Unit): Pair<JsonObject, String?> =
+        withContext(Dispatchers.IO) {
+            val plain = request(path)
+            val request = saved?.etag?.let { plain.newBuilder().header("If-None-Match", it).build() } ?: plain
+            execute(request) { response ->
+                if (response.code == 304 && saved != null) return@execute saved.page to saved.etag
+                validate(response)
+                val text = response.body?.string().orEmpty()
+                onBody(text)
+                val page = runCatching { wireJson.parseToJsonElement(text) as JsonObject }
+                    .getOrElse { throw ApiException(response.code, ClientError("The server returned an unreadable response.")) }
+                page to response.header("ETag")
+            }
+        }
 
     /** [json], handing the decoded body to [onBody] (a history page measures it for diagnostics). */
     private suspend fun jsonBody(path: String, body: JsonObject? = null, timeoutSeconds: Long? = null,
@@ -360,18 +378,23 @@ class HttpAgentRepository(
         if (id.isBlank()) return null
         return chatPageDir()?.let { java.io.File(it, segment(id) + ".json") }
     }
-    override suspend fun cachedDetail(id: String): ConversationDetail? = withContext(Dispatchers.IO) {
+    override suspend fun cachedDetail(id: String): ConversationDetail? =
+        savedChatPage(id)?.let { runCatching { ConversationDetail.from(it.page) }.getOrNull() }
+    /** A saved first page and the ETag the server sent with it (kept beside the page under [ETAG_KEY]). */
+    private class SavedPage(val page: JsonObject, val etag: String?)
+    private suspend fun savedChatPage(id: String): SavedPage? = withContext(Dispatchers.IO) {
         runCatching {
             val file = chatPageFile(id)?.takeIf { it.isFile } ?: return@runCatching null
-            ConversationDetail.from(wireJson.parseToJsonElement(file.readText()).jsonObject)
+            val stored = wireJson.parseToJsonElement(file.readText()).jsonObject
+            SavedPage(JsonObject(stored - ETAG_KEY), stored.string(ETAG_KEY))
         }.getOrNull()
     }
     /** Saves a first page exactly as the server sent it, so [cachedDetail] gives back the same detail. */
-    private suspend fun saveChatPage(id: String, page: JsonObject) = withContext(Dispatchers.IO) {
+    private suspend fun saveChatPage(id: String, page: JsonObject, etag: String?) = withContext(Dispatchers.IO) {
         val dir = chatPageDir() ?: return@withContext
         val file = chatPageFile(id) ?: return@withContext
         runCatching {
-            val text = page.toString()
+            val text = (if (etag == null) page else JsonObject(page + (ETAG_KEY to JsonPrimitive(etag)))).toString()
             // A page with big tool output costs more disk than it saves time; keep the old one.
             if (text.toByteArray(Charsets.UTF_8).size > MAX_CHAT_PAGE_BYTES) return@runCatching
             dir.mkdirs()
@@ -433,12 +456,19 @@ class HttpAgentRepository(
         // Outline: thinking text and command output stay on the server until a step is opened, which keeps a
         // cold start's first page small enough not to hold up the chat the user actually opens.
         var bytes = 0
-        val page = jsonBody("/api/chat/conversations/${segment(id)}?compact=1&outline=1&messageLimit=40" +
-            (cursor?.let { "&messageCursor=$it" } ?: ""), onBody = { bytes = it.toByteArray(Charsets.UTF_8).size })
+        val path = "/api/chat/conversations/${segment(id)}?compact=1&outline=1&messageLimit=40" +
+            (cursor?.let { "&messageCursor=$it" } ?: "")
+        if (cursor != null) return ConversationDetail.from(jsonBody(path, onBody = { bytes = it.toByteArray(Charsets.UTF_8).size }))
+            .also { it.pageBytes = bytes }
+        // The newest page goes out with the ETag of the copy on disk: an unchanged long chat then costs a
+        // 304 instead of its whole page again (chat 7c95273c: 667 KB, 1.2-1.4 s on every open).
+        val saved = savedChatPage(id)
+        val (page, etag) = conditionalPage(path, saved) { bytes = it.toByteArray(Charsets.UTF_8).size }
         val detail = ConversationDetail.from(page)
         detail.pageBytes = bytes
+        detail.notModified = page === saved?.page
         // Only the newest page is shown at once on a later cold start; older pages are always read live.
-        if (cursor == null) saveChatPage(id, page)
+        if (!detail.notModified) saveChatPage(id, page, etag)
         return detail
     }
     override suspend fun messageBlocks(conversationId: String, messageId: String): List<ChatBlock> =

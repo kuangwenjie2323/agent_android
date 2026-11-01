@@ -246,6 +246,8 @@ data class ConversationDetail(
 ) {
     /** The page's size in bytes as the server sent it; known only for a live read, never for a saved one. */
     var pageBytes: Int? = null
+    /** The server answered 304: the saved page is still current, so nothing was downloaded. */
+    var notModified = false
     /** Whether this page came as an outline (thinking text and tool output left out). */
     val outline get() = messages.any { it.outline }
     companion object {

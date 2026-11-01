@@ -446,6 +446,53 @@ class RepositoryTest {
         val folder = java.io.File(cacheDir, requireNotNull(repo.credentialKey()))
         assertTrue(java.io.File(folder, "chats/conversation.json").isFile)
     }
+    @Test fun anUnchangedFirstPageIsAskedForByItsEtagAndReadFromDisk() = runBlocking {
+        val repo = cachedRepo()
+        server.enqueue(json(page("conversation", listOf("1", "2"))).addHeader("ETag", "W/\"v1\""))
+        val fresh = repo.detail("conversation")
+        assertNull(next().getHeader("If-None-Match"))
+        assertFalse(fresh.notModified)
+        server.enqueue(MockResponse().setResponseCode(304).addHeader("ETag", "W/\"v1\""))
+        val again = repo.detail("conversation")
+        assertEquals("W/\"v1\"", next().getHeader("If-None-Match"))
+        assertTrue(again.notModified)
+        assertEquals(0, again.pageBytes)
+        assertEquals(fresh, again)
+        // The saved page keeps its tag, and the tag never leaks into the detail read from it.
+        assertEquals(fresh, repo.cachedDetail("conversation"))
+        server.enqueue(MockResponse().setResponseCode(304))
+        repo.detail("conversation")
+        assertEquals("W/\"v1\"", next().getHeader("If-None-Match"))
+    }
+    @Test fun aChangedFirstPageReplacesTheSavedPageAndItsEtag() = runBlocking {
+        val repo = cachedRepo()
+        server.enqueue(json(page("conversation", listOf("1"))).addHeader("ETag", "W/\"v1\""))
+        repo.detail("conversation"); next()
+        server.enqueue(json(page("conversation", listOf("1", "2"))).addHeader("ETag", "W/\"v2\""))
+        val changed = repo.detail("conversation")
+        assertEquals("W/\"v1\"", next().getHeader("If-None-Match"))
+        assertFalse(changed.notModified)
+        assertEquals(listOf("1", "2"), repo.cachedDetail("conversation")!!.messages.map { it.text })
+        server.enqueue(json(page("conversation", listOf("1", "2"))))
+        repo.detail("conversation")
+        assertEquals("W/\"v2\"", next().getHeader("If-None-Match"))
+    }
+    @Test fun aServerWithoutEtagsIsNeverSentIfNoneMatch() = runBlocking {
+        val repo = cachedRepo()
+        repeat(2) {
+            server.enqueue(json(page("conversation", listOf("1"))))
+            repo.detail("conversation")
+            assertNull(next().getHeader("If-None-Match"))
+        }
+    }
+    @Test fun anOlderPageNeverSendsTheNewestPagesEtag() = runBlocking {
+        val repo = cachedRepo()
+        server.enqueue(json(page("conversation", listOf("3", "4"))).addHeader("ETag", "W/\"v1\""))
+        repo.detail("conversation"); next()
+        server.enqueue(json(page("conversation", listOf("1", "2"))))
+        repo.detail("conversation", "3")
+        assertNull(next().getHeader("If-None-Match"))
+    }
     @Test fun anotherAccountNeverSeesThePageAndItsFolderIsRemovedOnSave() = runBlocking {
         val first = cachedRepo("token-one")
         server.enqueue(json(page("conversation", listOf("1"))))
