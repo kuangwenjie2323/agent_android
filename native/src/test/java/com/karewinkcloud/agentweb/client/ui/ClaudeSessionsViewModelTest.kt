@@ -2,6 +2,7 @@
 package com.karewinkcloud.agentweb.client.ui
 
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import com.karewinkcloud.agentweb.client.core.*
 import com.karewinkcloud.agentweb.client.data.*
 import kotlinx.coroutines.*
@@ -67,6 +68,10 @@ class ClaudeSessionsViewModelTest {
     @After fun cleanup() = runBlocking {
         adoptionGate?.countDown()
         withContext(main) { store.clear() }
+        // A read still blocked in OkHttp resumes on Dispatchers.Main when it returns. Waiting for the cancelled
+        // scope to finish keeps that inside this test: resumed after resetMain, it threw on a pool thread and a
+        // later class (ComfyViewModelTest on CI) failed with UncaughtExceptionsBeforeTest.
+        withTimeout(10_000) { vm.viewModelScope.coroutineContext.job.join() }
         server.shutdown()
         Dispatchers.resetMain()
         main.close()

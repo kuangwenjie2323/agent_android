@@ -121,7 +121,7 @@ started by launchd.
 | R8 | Logs grow without limit | `nginx-access.log` 14.5 MB, `agentweb.log` 6.7 MB, no rotation | Disk use and slow log reading over months |
 | R9 | Leftovers from Linux | The tunnel still routes harness, pi and proxy to services that do not run here (harness answers 502); the Codex daemon is off (no Codex CLI on the Mac); README says 0.5.0, the app is 0.8.0 | Dead public hostnames; a provider missing from the agent list |
 | R10 | Large files keep collecting features | `AgentViewModel.kt` 1,526 lines and 104 functions (split step 1 of 5 done); server `git_status.py` 2,023, `comfy_studio.py` 1,660, `agent_server.py` 1,415 | Changes collide; reviews get harder |
-| R11 | Nothing runs the tests automatically, and the server port was only tested on macOS | Both repositories are on GitHub without CI | A Linux regression or a missed test run goes unnoticed |
+| R11 | The server's tests run only by hand, and its macOS port was only tested on macOS | agent_android has CI (Android CI and UI review on each push to the PR); kare-claw has none. The UI review failed on 10-31 with a flaky ComfyViewModelTest | A Linux regression or a missed test run goes unnoticed; a flaky red check is ignored |
 
 Not a problem, for the record: `POST /api/chat/message` shows p50 8 s and p95 35 s in the server log because the
 response is the turn's own event stream; the first event comes after ~1 s and the first text after 1.6-3.7 s (the
@@ -161,3 +161,4 @@ outbox. Its code is not used; O14 is built on Claude Code instead of DeepSeek Ha
 | O4 log rotation | the launcher's `nightly` step | Logs over 10 MB rotate to five gzip generations; nginx keeps writing after the copy-truncate |
 | O5 list summaries, one read per chat | agent_android and workagent, 2026-11-01 | The list carries each row's message count and newest words (cached per chat change on the server): no `?messageLimit=1` read after a cold start (39 the day before); a row whose last turn ended in tool calls shows the words before them instead of nothing; a warm-up and an open share one first-page read (no page read twice in a second); a warm-up's fresh page replaces the saved copy in memory |
 | O6 ETags for agents, projects, archive | same | After the first 200 each re-read was `304 0` on build 438403 |
+| O7 CI | kare-claw .github/workflows/agentweb-tests.yml; agent_android ClaudeSessionsViewModelTest | The server suite runs on Ubuntu with bubblewrap on every push. The app's flaky UncaughtExceptionsBeforeTest was ClaudeSessionsViewModelTest resuming on Dispatchers.Main after resetMain (a read still blocked in OkHttp); its teardown now waits for the cancelled scope |

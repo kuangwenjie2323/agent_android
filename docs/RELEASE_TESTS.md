@@ -35,7 +35,7 @@ JSON line; run it without arguments for the list).
 
 | ID | How | Pass |
 |---|---|---|
-| U1 | `JAVA_HOME=$HOME/.local/opt/jdk-21 ANDROID_HOME=$HOME/.local/opt/android-sdk ./gradlew -q :native:testDebugUnitTest` in the Android repo; count results in `native/build/test-results/testDebugUnitTest/*.xml` | 0 failures. `ComfyViewModelTest` and `ClaudeSessionsViewModelTest` are known to fail now and then on "UncaughtExceptionsBeforeTest" / "Dispatchers.Main is used concurrently": rerun only those classes once; pass if the rerun passes |
+| U1 | `JAVA_HOME=$HOME/.local/opt/jdk-21 ANDROID_HOME=$HOME/.local/opt/android-sdk ./gradlew -q :native:testDebugUnitTest` in the Android repo; count results in `native/build/test-results/testDebugUnitTest/*.xml` | 0 failures. "UncaughtExceptionsBeforeTest" in `ComfyViewModelTest` came from `ClaudeSessionsViewModelTest` resuming on Dispatchers.Main after its teardown (fixed 2026-11-01); if it shows again, rerun once and report it with the suppressed exceptions from the test XML |
 | U2 | Only when the release includes server changes: `python3 agentweb/tests/run_tests.py` in the server worktree (`~/claude/workagent`). It runs every `test_*.py` the same way on Linux and macOS (on the Mac it re-runs itself with the Mac venv) and ends with one line per failed test | `OK`. A test that fails only because of the runner's own environment (for example `NO_PROXY=*`) is a test bug to report, not a release failure |
 
 ## S: smoke (about 5 minutes)
