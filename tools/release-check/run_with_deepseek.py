@@ -6,27 +6,53 @@ AgentWeb server's environment, passed to the child only, and never printed or wr
 
     tools/release-check/run_with_deepseek.py <apk> [suites]     suites: e.g. "U S F UI ST P M N" (default: all)
 """
+import ctypes
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-AGENTWEB_DIR = os.environ.get("AGENTWEB_DIR", "/home/karewink/claude/workagent/agentweb")
+AGENTWEB_DIR = os.environ.get("AGENTWEB_DIR", os.path.expanduser("~/claude/workagent/agentweb"))
 SDK = os.environ.get("ANDROID_HOME", os.path.expanduser("~/.local/opt/android-sdk"))
 TIMEOUT_S = int(os.environ.get("RELEASE_CHECK_TIMEOUT_S", "3600"))
 
 
 def server_env():
+    if sys.platform == "darwin":
+        pid = subprocess.run(["lsof", "-nP", "-tiTCP:18791", "-sTCP:LISTEN"], capture_output=True, text=True).stdout.split()
+        if not pid:
+            raise SystemExit("The AgentWeb server (port 18791) is not running: its keys are needed.")
+        return darwin_environ(int(pid[0]))
     listing = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True).stdout
     match = re.search(r":18791 .*?pid=(\d+)", listing)
     if not match:
         raise SystemExit("The AgentWeb server (port 18791) is not running: its keys are needed.")
     with open(f"/proc/{match.group(1)}/environ", "rb") as handle:
-        pairs = (item.split(b"=", 1) for item in handle.read().split(b"\0") if b"=" in item)
-        return {k.decode(): v.decode() for k, v in pairs}
+        return environ_pairs(handle.read().split(b"\0"))
+
+
+def darwin_environ(pid):
+    # macOS has no /proc: KERN_PROCARGS2 returns argc, the executable path, argv and then the environment.
+    libc = ctypes.CDLL(None, use_errno=True)
+    mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+    size = ctypes.c_size_t(0)
+    libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0)
+    buffer = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
+        raise SystemExit(f"Cannot read the environment of the AgentWeb server (pid {pid}).")
+    raw = buffer.raw[:size.value]
+    argc = struct.unpack_from("i", raw)[0]
+    items = [item for item in raw[4:].split(b"\0") if item]
+    return environ_pairs(items[1 + argc:])
+
+
+def environ_pairs(items):
+    pairs = (item.split(b"=", 1) for item in items if b"=" in item)
+    return {k.decode(errors="replace"): v.decode(errors="replace") for k, v in pairs}
 
 
 def version_code(apk):
@@ -54,6 +80,10 @@ def main(argv):
             source[name] = live[name]
     env = provider_env.claude_code_env("deepseek", "deepseek-flash[1m]", source=source)
     env.update({"JAVA_HOME": os.path.expanduser("~/.local/opt/jdk-21"), "ANDROID_HOME": SDK, "AGENTWEB_DIR": AGENTWEB_DIR})
+    env["PATH"] = os.path.join(SDK, "platform-tools") + os.pathsep + env.get("PATH", "")
+    if sys.platform == "darwin":
+        # adb's default USB backend crashes on this macOS (EXC_GUARD in IOUSBLib); libusb works.
+        env["ADB_LIBUSB"] = "1"
     os.makedirs(os.path.join(ROOT, "release-reports"), exist_ok=True)
     log = os.path.join(ROOT, "release-reports", f"{code}-run.log")
     prompt = (

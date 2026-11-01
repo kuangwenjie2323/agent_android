@@ -19,17 +19,24 @@ JSON line; run it without arguments for the list).
 - Use the model `deepseek-flash` for test chats and keep messages short.
 - Find and tap elements by their text or label (`phone.py find/tap/wait`). Use `phone.py locate` (Jev vision)
   only for things with no text or label, and `phone.py see` for how the screen looks.
-- Typing: tap the message box, switch the keyboard to QWERTY with the globe key if it shows pinyin
-  (`phone.py find QWERTY` tells which is active), then `phone.py type "<ascii>"`.
+- Typing: tap the message box, `phone.py type "<ascii>"`, then `find` the text's first word (for example
+  `find release-check`) before sending. The keyboard is not in the app's element tree, so this is how to tell:
+  in pinyin mode the letters stay in the keyboard's composition (and `[` becomes `【`), and `find` matches
+  nothing. Then clear the box, switch to QWERTY with the globe key left of the space bar (`phone.py locate
+  "globe key on the keyboard" --tap`; the space bar then reads `QWERTY`, not `拼音`) and type again.
+- An answer word (`pong`, `done`, `fresh`) also appears in the message that asked for it: the answer counts
+  only as an element whose whole text is that word, or that starts a line of the answer; `find` lists both.
 - A step that fails: take a screenshot into the report folder, note it, and go on with the next case.
 - Write down every number. Note the start time (`date +%s`) for the `crashes` and `net` commands.
+- On the Mac, adb's default USB backend crashes: `run_with_deepseek.py` sets `ADB_LIBUSB=1` and puts the SDK's
+  `platform-tools` on `PATH`; do the same when running `phone.py` by hand.
 
 ## U: unit tests
 
 | ID | How | Pass |
 |---|---|---|
 | U1 | `JAVA_HOME=$HOME/.local/opt/jdk-21 ANDROID_HOME=$HOME/.local/opt/android-sdk ./gradlew -q :native:testDebugUnitTest` in the Android repo; count results in `native/build/test-results/testDebugUnitTest/*.xml` | 0 failures. `ComfyViewModelTest` and `ClaudeSessionsViewModelTest` are known to fail now and then on "UncaughtExceptionsBeforeTest" / "Dispatchers.Main is used concurrently": rerun only those classes once; pass if the rerun passes |
-| U2 | Only when the release includes server changes: `python3 -m unittest discover -s . -p 'test_*.py'` in `agentweb/tests` of the server worktree | `OK`. The runner's shell has `NO_PROXY=*`: a test that fails only because of it is a test bug to report, not a release failure |
+| U2 | Only when the release includes server changes: `python3 agentweb/tests/run_tests.py` in the server worktree (`~/claude/workagent`). It runs every `test_*.py` the same way on Linux and macOS (on the Mac it re-runs itself with the Mac venv) and ends with one line per failed test | `OK`. A test that fails only because of the runner's own environment (for example `NO_PROXY=*`) is a test bug to report, not a release failure |
 
 ## S: smoke (about 5 minutes)
 
@@ -38,7 +45,7 @@ JSON line; run it without arguments for the list).
 | S1 | `phone.py install <apk>`, then `phone.py info` | versionCode equals the build's |
 | S2 | `phone.py launch`; `wait 对话 10`; `find deepseek-flash` or any chat title | list shows within 10 s, at least one chat |
 | S3 | Tap the first chat title; `wait` for any message text (15 s); `tap 返回` | history shows; back on the list |
-| S4 | `tap 新对话`; check the model chip (`find deepseek-flash`), else open it, `tap deepseek-flash`, `tap 完成`; tap the box; type `[release-check] reply with the single word pong`; `tap 发送`; `wait pong 90` | `pong` arrives; note seconds from send to answer |
+| S4 | `tap 新对话`; check the model chip (`find deepseek-flash`), else open it, `tap deepseek-flash`, `tap 完成`; tap the box; type `[release-check] reply with the single word pong`; `tap 发送`; `wait pong 90`, then `find pong` | an element whose whole text is `pong` (the answer, not the request); note seconds from send to answer |
 | S5 | In the chat: `tap 更多选项` → `tap 模型与设置` → `wait 思考强度` → `tap 完成` | sheet opens and closes |
 | S6 | `tap 设置` tab; `find 0.8` (the version line reads `AgentWeb App <version> · <commit> · <date>`) | version and commit match the build (`git log -1` at build time) |
 
@@ -46,7 +53,7 @@ JSON line; run it without arguments for the list).
 
 | ID | Steps | Pass |
 |---|---|---|
-| F1 Mid-turn message | Send `[release-check] run the shell command sleep 40, then reply with the word done`. When a running step shows (`wait 运行命令 30`), type `also reply with the word steered` and `tap 插话` (the send button's label while a turn runs). | The send button is enabled (a spinner while it sends); the final answer contains `steered` (the agent saw the message before the turn ended) and `done` |
+| F1 Mid-turn message | Send `[release-check] run the shell command sleep 40, then reply with the word done`. 10 s after `发送` (the 40 s command is still running; the step reads `运行了 1 个命令` or `1 个在后台运行`), type `also reply with the word steered` and `tap 插话` (the send button's label while a turn runs). | The send button is enabled (a spinner while it sends); the final answer contains `steered` (the agent saw the message before the turn ended) and `done` |
 | F2 Background hand-over | Send the sleep 40 message again. When it runs: note the time, `phone.py home`, wait 60 s, `phone.py launch`. | In the app log after `home` exactly one `GET /api/chat/stream/… stream opened` (`adb shell run-as com.karewinkcloud.agentweb.client cat no_backup/diagnostics/current.jsonl`); after launch the answer `done` shows in full within 20 s |
 | F3 Files | Send `[release-check] create notes.md in the current folder with a heading and three lines, then change its second line`. When done: `tap 更多选项` → `tap 本对话改动的文件` → `tap notes.md`. | The viewer opens; `phone.py see "some lines of code are highlighted in green"` ≥ 0.7; the line the agent replaced shows as a red row with its old text (`see "a red row shows the text of a removed line"` ≥ 0.7, and no `删除了` note: `gone 删除了 3`); `tap 预览` / `tap 源码` switches views; `tap 返回` closes |
 | F4 Side question | `tap 旁问`, tap the sheet's own box by its whole placeholder `问点关于这个对话的事…` (the part before … also matches the sheet's explanation; the chat's own box is `输入消息…`), type `what did the agent do?`, `tap 发送` | An answer shows in the sheet; the chat itself gets no new message |
@@ -58,9 +65,11 @@ JSON line; run it without arguments for the list).
 | F11 Cold open from the phone (run before F8) | Open the S3 chat once and go back. `adb shell am force-stop com.karewinkcloud.agentweb.client`, `phone.py launch`, open the same chat. Read the app log line tag `chat`, message `opened` for it | `source` is `disk` (or `memory`), `firstContentMs` ≤ 500, and the chat opens at its end: no `回到最新消息` button and the last item is on screen (`firstVisible` is the first item shown, so it is less than `total` by the number of items that fit) |
 | F12 Hand-over while a turn runs (after F2) | Send `[release-check] run the shell command sleep 60, then reply with the word done`. When it runs, `phone.py home`, wait 15 s, `phone.py launch` (the turn is still running). Read the lines tag `stream`, message `follow started`, and tag `work` | Within ~1 s of `home` the service starts (`work` `following in the background`); about 5 s later one `follow started` with `who` `background` and `from` > 0 (it resumes where the screen was, not at event 0); after `launch` the service stops and one `follow started` with `who` `screen`; never two streams of one run at once; the final answer `done` is complete |
 | F13 A finished turn's steps on demand (in the F3 chat) | Tap the folded summary row of a finished turn (`思考了` / `运行了`), then tap one command step to open it | The step's output shows (a loading row first is fine); the app log has one `GET .../messages/<id>/blocks` for that message, and opening a second step of the same turn makes no new request |
-| F8 Delete | Open the test chat, `tap 更多选项` → `tap 删除对话` → in the dialog `tap 删除` | Back on the list; `gone [release-check] 10` (the chat is gone) |
+| F14 Unchanged chat costs a 304 (after F11) | `adb shell am force-stop com.karewinkcloud.agentweb.client`, `phone.py launch`, open the S3 chat again. Read its `opened` line, then the edge's access log on the server Mac: `grep '<conversation id>?compact=1&outline=1' ~/claude/workagent/.local-sync/logs/nginx-access.log \| awk '{print $4, $9, $10}' \| tail -4` (time, status, bytes; only the chat page: list previews ask with `messageLimit=1` and always get 200; the app may ask once at launch to warm the chat, then again on open) | Every request for that chat page after the launch is `304` with 0 bytes, none is `200`; the `opened` line has `notModified` true and `pageBytes` 0; the history shows as in F11 |
+| F15 A changed chat is never shown stale (in the S4 chat; after F12 when F runs in full) | Open the S4 chat and wait until its last answer shows (the app saves the page with its tag). Send `[release-check] run the shell command sleep 45, then reply with the word fresh`. 10 s after `发送`, while the command still runs, `adb shell am force-stop com.karewinkcloud.agentweb.client`. Wait until the turn has ended on the server (about 50 s more; `sleep 45` plus the model's own time), so the app's saved page is now out of date. `phone.py launch`, open the S4 chat, `wait fresh 20`, `find fresh`. Read its `opened` line and the access log as in F14 | The answer `fresh` shows in the chat (an element whose whole text is `fresh`); the first request for that chat page after the launch is `200` with bytes > 0 (the warm-up or the open; a later `304` is fine, it confirms the page just fetched). A `304` as the first answer after the launch, or `fresh` missing, fails the release: the app kept a page the server had changed. The `opened` line may read `changed` true with `notModified` true: the screen first showed the older copy, then the page the warm-up had just fetched |
+| F8 Delete | Open the test chat, `tap 更多选项` → `tap 删除对话` → in the dialog `tap 删除` | Back on the list; `gone "<title>" 10` with the test chat's title as the list showed it (the row's preview is the last answer, so `[release-check]` is not on the list to begin with) |
 
-When the run includes the UI suite, do F8 last, after UI (which needs the test chat). F11-F13 also run before F8.
+When the run includes the UI suite, do F8 last, after UI (which needs the test chat). F11-F15 also run before F8.
 
 Not testable here without changing settings or files on the phone, so skipped (say so in the report): offline
 send, sending a picture, rotation, process death.

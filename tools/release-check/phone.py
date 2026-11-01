@@ -306,7 +306,7 @@ def swipe_row(text, direction, shot=None):
 
 def jev_screen():
     """A screenshot scaled to what Jev takes (at most 1568 px a side) as a request's image, and the full size."""
-    sys.path.insert(0, os.environ.get("AGENTWEB_DIR", "/home/karewink/claude/workagent/agentweb"))
+    sys.path.insert(0, os.environ.get("AGENTWEB_DIR", os.path.expanduser("~/claude/workagent/agentweb")))
     import typesafe_client
     from PIL import Image
     folder = tempfile.mkdtemp(prefix="phone-jev-")
