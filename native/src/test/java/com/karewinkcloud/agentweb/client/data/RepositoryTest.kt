@@ -464,6 +464,24 @@ class RepositoryTest {
         repo.detail("conversation")
         assertEquals("W/\"v1\"", next().getHeader("If-None-Match"))
     }
+    @Test fun anUnchangedListIsAskedForByItsEtagAndReadFromMemory() = runBlocking {
+        val list = "{\"conversations\":[{\"id\":\"c1\",\"title\":\"One\"}],\"archived\":0}"
+        server.enqueue(json(list).addHeader("ETag", "W/\"l1\""))
+        val fresh = repo.conversations()
+        assertNull(next().getHeader("If-None-Match"))
+        server.enqueue(MockResponse().setResponseCode(304).addHeader("ETag", "W/\"l1\""))
+        assertEquals(fresh, repo.conversations())
+        assertEquals("W/\"l1\"", next().getHeader("If-None-Match"))
+        server.enqueue(json("{\"conversations\":[{\"id\":\"c2\",\"title\":\"Two\"}]}").addHeader("ETag", "W/\"l2\""))
+        assertEquals(listOf("c2"), repo.conversations().map { it.id })
+        assertEquals("W/\"l1\"", next().getHeader("If-None-Match"))
+        // A server without list ETags is never sent If-None-Match.
+        server.enqueue(json(list))
+        repo.conversations(); next()
+        server.enqueue(json(list))
+        repo.conversations()
+        assertNull(next().getHeader("If-None-Match"))
+    }
     @Test fun aChangedFirstPageReplacesTheSavedPageAndItsEtag() = runBlocking {
         val repo = cachedRepo()
         server.enqueue(json(page("conversation", listOf("1"))).addHeader("ETag", "W/\"v1\""))

@@ -337,7 +337,14 @@ class HttpAgentRepository(
             }
         } catch (e: Exception) { destination.delete(); throw e }
     }
-    override suspend fun conversations() = json("/api/chat/conversations").objects("conversations").map(Conversation::from)
+    /** The last list and its ETag. An open chat re-reads the list every few seconds to notice turns started
+     *  elsewhere; an unchanged list then comes back as a 304. Memory only: a new process asks once in full. */
+    @Volatile private var savedList: SavedPage? = null
+    override suspend fun conversations(): List<Conversation> {
+        val (list, etag) = conditionalPage("/api/chat/conversations", savedList) {}
+        savedList = SavedPage(list, etag)
+        return list.objects("conversations").map(Conversation::from)
+    }
     // Last-known responses, one folder per server + credential so another account never sees
     // them; other accounts' folders are removed on save. Besides the lists, the newest page of
     // up to 40 chats is kept in the app's private storage for this server and credential; sign-out
