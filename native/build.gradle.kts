@@ -67,6 +67,7 @@ android {
         applicationId = "com.karewinkcloud.agentweb.client"
         minSdk = 26
         targetSdk = 36
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         versionCode = 5
         versionName = "0.5.0"
     }
@@ -82,6 +83,7 @@ android {
         if (providers.gradleProperty("uiPreview").orNull == "true") {
             getByName("debug") {
                 applicationIdSuffix = ".preview"
+                manifestPlaceholders["appLabel"] = "@string/preview_app"
                 versionNameSuffix = "-preview"
             }
         }

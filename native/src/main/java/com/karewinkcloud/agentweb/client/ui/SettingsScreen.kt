@@ -29,6 +29,7 @@ internal fun ColumnScope.SettingsScreen(vm: SettingsViewModel, openBrowser: (Str
     val failure by vm.passkeyFailure.collectAsStateWithLifecycle()
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var origin by rememberSaveable(prefs.origin) { mutableStateOf(prefs.origin) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
     val busy = saving || phase != SignInPhase.IDLE
     ScreenTitle(tr(S.settings))
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -62,8 +63,13 @@ internal fun ColumnScope.SettingsScreen(vm: SettingsViewModel, openBrowser: (Str
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingsRow(tr(S.language), when (prefs.language) { "zh" -> "中文"; "en" -> "English"; else -> tr(S.language_system) }, !busy) { editor = "language" }
         }
-        SettingsGroup(tr(S.advanced_group)) {
-            SettingsRow(tr(S.server), prefs.origin.removePrefix("https://"), !busy) { editor = "server" }
+        Column {
+            TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(tr(S.advanced_group))
+                Spacer(Modifier.width(8.dp))
+                AppIcon(if (advanced) R.drawable.aw_down else R.drawable.aw_chevron, tr(if (advanced) S.expanded else S.collapsed))
+            }
+            if (advanced) SettingsRow(tr(S.server), prefs.origin.removePrefix("https://"), !busy) { editor = "server" }
         }
         Text("AgentWeb App ${com.karewinkcloud.agentweb.client.BuildConfig.VERSION_NAME}", Modifier.align(Alignment.CenterHorizontally),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

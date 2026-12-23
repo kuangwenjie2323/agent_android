@@ -13,6 +13,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
@@ -35,7 +36,8 @@ import java.time.format.DateTimeFormatter
 fun AgentWebApp(vm: AgentViewModel, settings: SettingsViewModel, studio: ComfyViewModel, openBrowser: (String) -> Unit,
     passkey: PasskeyProvider) {
     val initialScreen = remember(vm) { screenSnapshot(vm.state.value) }
-    val state by vm.screenState.collectAsStateWithLifecycle(initialValue = initialScreen)
+    val state = vm.screenState.collectAsStateWithLifecycle(initialValue = initialScreen).value
+    val positions = remember(vm, vm.appliedConnection, state.signInRequired) { linkedMapOf<String, ReadingPosition>() }
     var modelsOpen by rememberSaveable { mutableStateOf(false) }
     val showSettings by settings.showSettings.collectAsStateWithLifecycle()
     LaunchedEffect(showSettings) { if (showSettings) { vm.selectTab(AppTab.SETTINGS); settings.settingsSeen() } }
@@ -48,30 +50,86 @@ fun AgentWebApp(vm: AgentViewModel, settings: SettingsViewModel, studio: ComfyVi
         if (state.chat != null || state.claudePreview != null) vm.back() else vm.selectTab(AppTab.CONVERSATIONS)
     }
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-            val availableHeight = maxHeight
-            Column(Modifier.fillMaxSize()) {
-                Column(Modifier.weight(1f)) {
-                    when {
-                        state.tab == AppTab.SETTINGS -> SettingsScreen(settings, openBrowser, passkey,
-                            state.agents.find { it.id == state.choice.agent }?.label(state.choice.model).orEmpty(), { modelsOpen = true })
-                        state.signInRequired -> {
-                            ScreenTitle(when (state.tab) { AppTab.CREATE -> tr(S.studio); AppTab.CLAUDE -> "Claude Code"; else -> tr(S.conversations) })
-                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.Center) {
-                                Text(tr(S.sign_in_title), style = MaterialTheme.typography.headlineLarge)
-                                Text(tr(S.sign_in_hint), Modifier.padding(vertical = 16.dp))
-                                state.error?.let { ErrorBlock(it) }
-                                Button({ vm.selectTab(AppTab.SETTINGS) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr(S.open_sign_in)) }
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
+            val panes = panePolicy(maxWidth.value.toInt(), maxHeight.value.toInt(), LocalDensity.current.fontScale)
+            val detail = state.chat != null || state.claudePreview != null
+            val busy = state.creating || state.claudePreview?.adopting == true || state.chat?.let {
+                it.controlBusy || it.attachmentLoading
+            } == true
+            Row(Modifier.fillMaxSize().imePadding()) {
+                if (panes.rail) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.background,
+                        windowInsets = WindowInsets(0, 0, 0, 0)) {
+                        Column(Modifier.width(88.dp).verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            AppTab.entries.forEach { tab ->
+                                val (icon, label) = destination(tab)
+                                NavigationRailItem(selected = state.tab == tab, enabled = !busy,
+                                    onClick = { if (state.tab != tab) vm.selectTab(tab) else if (detail) vm.back() },
+                                    icon = { AppIcon(icon) }, label = { Text(label) })
                             }
                         }
-                        state.chat != null -> ChatScreen(state, vm, availableHeight) { modelsOpen = true }
-                        state.claudePreview != null -> ClaudeHistoryScreen(state.claudePreview!!, vm)
-                        state.tab == AppTab.CLAUDE -> ClaudeSessionsScreen(state.claude, vm)
-                        state.tab == AppTab.CREATE -> ComfyScreen(studio, (availableHeight - 176.dp).coerceIn(96.dp, 320.dp))
-                        else -> ConversationList(state, vm)
                     }
+                    VerticalDivider()
                 }
-                if (state.chat == null && state.claudePreview == null) AppNavigation(state.tab, vm::selectTab)
+                Column(Modifier.weight(1f)) {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val availableHeight = maxHeight
+                        val split = panes.split && !state.signInRequired &&
+                            state.tab in listOf(AppTab.CONVERSATIONS, AppTab.CLAUDE)
+                        val showList = !state.signInRequired && (split || !detail)
+                        Row(Modifier.fillMaxSize()) {
+                            if (showList && state.tab in listOf(AppTab.CONVERSATIONS, AppTab.CLAUDE)) {
+                                Column(if (split) Modifier.width(288.dp) else Modifier.weight(1f)) {
+                                    if (state.tab == AppTab.CLAUDE) {
+                                        ClaudeSessionsScreen(state.claude, vm, state.claudePreview?.session?.id,
+                                            state.chat?.conversation?.id, !busy)
+                                    } else ConversationList(state, vm, !busy)
+                                }
+                                if (split) VerticalDivider()
+                            }
+                            if (!showList || split || state.tab == AppTab.CREATE || state.tab == AppTab.SETTINGS) {
+                                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                                    val limit = when (state.tab) {
+                                        AppTab.SETTINGS -> 680.dp
+                                        AppTab.CREATE -> Dp.Unspecified
+                                        else -> 840.dp
+                                    }
+                                    Column(Modifier.widthIn(max = limit).fillMaxSize()) {
+                                        when {
+                                            state.tab == AppTab.SETTINGS -> SettingsScreen(settings, openBrowser, passkey,
+                                                state.agents.find { it.id == state.choice.agent }?.label(state.choice.model).orEmpty(), { modelsOpen = true })
+                                            state.signInRequired -> {
+                                                ScreenTitle(destination(state.tab).second)
+                                                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.Center) {
+                                                    Text(tr(S.sign_in_title), style = MaterialTheme.typography.headlineLarge)
+                                                    Text(tr(S.sign_in_hint), Modifier.padding(vertical = 16.dp))
+                                                    state.error?.let { ErrorBlock(it) }
+                                                    Button({ vm.selectTab(AppTab.SETTINGS) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr(S.open_sign_in)) }
+                                                }
+                                            }
+                                            state.chat != null -> ChatScreen(state, vm, availableHeight, positions) { modelsOpen = true }
+                                            state.claudePreview != null -> key(state.claudePreview.session.id) {
+                                                ClaudeHistoryScreen(state.claudePreview, vm)
+                                            }
+                                            state.tab == AppTab.CREATE -> ComfyScreen(studio,
+                                                (availableHeight - 176.dp).coerceIn(96.dp, 320.dp), panes.split)
+                                            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Text(tr(if (state.tab == AppTab.CLAUDE) S.select_session else S.select_chat),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (panes.inspector && split && state.chat != null) {
+                                VerticalDivider()
+                                TaskInspector(state.chat, vm)
+                            }
+                        }
+                    }
+                    if (!panes.rail && !detail) AppNavigation(state.tab, vm::selectTab)
+                }
             }
         }
     }
@@ -79,15 +137,50 @@ fun AgentWebApp(vm: AgentViewModel, settings: SettingsViewModel, studio: ComfyVi
 }
 
 @Composable
+private fun destination(tab: AppTab) = when (tab) {
+    AppTab.CONVERSATIONS -> R.drawable.aw_chat to tr(S.conversations)
+    AppTab.CREATE -> R.drawable.aw_create to tr(S.studio)
+    AppTab.CLAUDE -> R.drawable.aw_terminal to "Claude Code"
+    AppTab.SETTINGS -> R.drawable.aw_settings to tr(S.settings)
+}
+
+@Composable
+private fun TaskInspector(chat: ChatState, vm: AgentViewModel) {
+    val live by vm.liveTurn.collectAsStateWithLifecycle()
+    val current = live?.takeIf { it.conversationId == chat.conversation.id && it.runId == chat.live?.runId }
+    val last = chat.messages.lastOrNull { it.role == "assistant" }
+    val blocks = current?.blocks ?: if (chat.running) emptyList() else last?.blocks.orEmpty()
+    val tools = blocks.filterIsInstance<ChatBlock.Tool>()
+    key(chat.conversation.id) {
+        Column(Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(tr(S.task_details), style = MaterialTheme.typography.titleLarge)
+            Text(chat.conversation.project ?: tr(S.default_project), color = MaterialTheme.colorScheme.primary)
+            Text(chat.liveModel ?: last?.model ?: chat.conversation.choice.model)
+            if (chat.running) Text(tr(S.running), style = MaterialTheme.typography.labelLarge)
+            if (chat.queued.isNotEmpty()) Text(tr(S.queue_count, chat.queued.size))
+            if (current != null && current.done) {
+                TurnFooter(ChatMessage(current.runId, "assistant", current.blocks, usage = current.usage), alwaysVisible = true)
+            } else if (current == null && !chat.running && last != null) TurnFooter(last, alwaysVisible = true)
+            if (tools.isNotEmpty()) {
+                HorizontalDivider()
+                Text(tr(S.recent_tools), style = MaterialTheme.typography.titleMedium)
+                tools.takeLast(12).asReversed().forEach { tool ->
+                    TraceStep(toolCommand(tool), tool.status, tool.durationMs)
+                    compactToolDiff(tool)?.let { CodeBlock(it, "diff") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.background, windowInsets = WindowInsets(0, 0, 0, 0)) {
         AppTab.entries.forEach { tab ->
-            val label = when (tab) { AppTab.CONVERSATIONS -> tr(S.conversations); AppTab.CREATE -> tr(S.studio)
-                AppTab.CLAUDE -> "Claude Code"; AppTab.SETTINGS -> tr(S.settings) }
-            NavigationBarItem(selected == tab, { onSelect(tab) }, icon = {
-                AppIcon(when (tab) { AppTab.CONVERSATIONS -> R.drawable.aw_chat; AppTab.CREATE -> R.drawable.aw_create
-                    AppTab.CLAUDE -> R.drawable.aw_terminal; AppTab.SETTINGS -> R.drawable.aw_settings })
-            }, label = { Text(label, maxLines = 1) })
+            val (icon, label) = destination(tab)
+            NavigationBarItem(selected == tab, { onSelect(tab) }, icon = { AppIcon(icon) },
+                label = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) })
         }
     }
 }
@@ -108,7 +201,7 @@ internal fun Toolbar(title: String, subtitle: String? = null, onBack: (() -> Uni
 }
 
 @Composable
-private fun ColumnScope.ConversationList(state: ClientState, vm: AgentViewModel) {
+private fun ColumnScope.ConversationList(state: ClientState, vm: AgentViewModel, enabled: Boolean) {
     val list = rememberLazyListState()
     var menu by remember { mutableStateOf(false) }
     val visibleIds by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } } }
@@ -145,23 +238,26 @@ private fun ColumnScope.ConversationList(state: ClientState, vm: AgentViewModel)
                         ConversationGroup.TODAY -> S.today; ConversationGroup.YESTERDAY -> S.yesterday; else -> S.older
                     }), Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() },
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    items(section.conversations, key = { it.id }) { conversation -> ConversationRow(conversation, state.agents) { vm.open(conversation) } }
+                    items(section.conversations, key = { it.id }) { conversation -> ConversationRow(
+                        conversation, state.agents, conversation.id == state.chat?.conversation?.id, enabled
+                    ) { if (conversation.id != state.chat?.conversation?.id) vm.open(conversation) } }
                 }
             }
         }
-        ExtendedFloatingActionButton(onClick = { if (!state.creating) vm.newChat() }, icon = { AppIcon(R.drawable.aw_plus) },
+        ExtendedFloatingActionButton(onClick = { if (enabled) vm.newChat() }, icon = { AppIcon(R.drawable.aw_plus) },
             text = { Text(tr(if (state.creating) S.loading else S.new_chat)) }, containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp))
     }
 }
 
 @Composable
-internal fun ConversationRow(conversation: Conversation, agents: List<Agent>, onOpen: () -> Unit) {
+internal fun ConversationRow(conversation: Conversation, agents: List<Agent>, selected: Boolean = false, enabled: Boolean = true, onOpen: () -> Unit) {
     val model = agents.find { it.id == conversation.choice.agent }?.label(conversation.choice.model)
         ?: conversation.choice.model.ifBlank { tr(S.assistant) }
-    Surface(onClick = onOpen, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.background,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
-        Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(onClick = onOpen, enabled = enabled, shape = MaterialTheme.shapes.medium,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).semantics { this.selected = selected }) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Text(modelBadge(conversation.choice), style = MaterialTheme.typography.labelMedium) }
             }
@@ -192,8 +288,11 @@ internal fun conversationTime(seconds: Long, today: java.time.LocalDate = java.t
     return date.format(DateTimeFormatter.ofPattern(if (date.toLocalDate() == today) "HH:mm" else "M/d"))
 }
 
+private data class ReadingPosition(val messageId: String, val offset: Int)
+
 @Composable
-private fun ColumnScope.ChatScreen(state: ClientState, vm: AgentViewModel, availableHeight: Dp, onModels: () -> Unit) {
+private fun ColumnScope.ChatScreen(state: ClientState, vm: AgentViewModel, availableHeight: Dp,
+    positions: MutableMap<String, ReadingPosition>, onModels: () -> Unit) {
     val chat = state.chat ?: return
     var overflow by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -206,7 +305,7 @@ private fun ColumnScope.ChatScreen(state: ClientState, vm: AgentViewModel, avail
             }
         }
     }
-    chat.conversation.lineage?.let { lineage ->
+    if (availableHeight >= 340.dp) chat.conversation.lineage?.let { lineage ->
         val parentTitle = lineage.parentTitle?.takeIf { it.isNotBlank() }
             ?: state.conversations.find { it.id == lineage.parentConversationId }?.let { conversationTitle(it) }
             ?: tr(S.variant_parent)
@@ -215,12 +314,40 @@ private fun ColumnScope.ChatScreen(state: ClientState, vm: AgentViewModel, avail
     }
     key(chat.conversation.id) {
         val list = rememberLazyListState()
-        var followTail by remember { mutableStateOf(true) }
+        val id = chat.conversation.id
+        val anchor = remember { positions[id] }
+        var followTail by rememberSaveable { mutableStateOf(anchor == null) }
+        var restored by remember { mutableStateOf(anchor == null) }
+        LaunchedEffect(chat.loading) {
+            if (chat.loading || restored || anchor == null) return@LaunchedEffect
+            val index = chat.messages.indexOfFirst { it.id == anchor.messageId }
+            if (index >= 0) {
+                val header = if (chat.nextCursor != null) 1 else 0
+                list.scrollToItem(index + header, anchor.offset)
+            } else followTail = true
+            restored = true
+        }
+        val latestMessages by rememberUpdatedState(chat.messages)
+        DisposableEffect(id) {
+            onDispose {
+                if (restored) {
+                    val first = list.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                        latestMessages.any { it.id == item.key }
+                    }
+                    positions.remove(id)
+                    if (!followTail && first != null) {
+                        val offset = if (first.index == list.firstVisibleItemIndex) list.firstVisibleItemScrollOffset else 0
+                        positions[id] = ReadingPosition(first.key as String, offset)
+                        if (positions.size > 40) positions.remove(positions.keys.first())
+                    }
+                }
+            }
+        }
         var automaticScroll by remember { mutableStateOf(false) }
         LaunchedEffect(list) {
             snapshotFlow { list.isScrollInProgress to list.canScrollForward }.distinctUntilChanged().collect { (scrolling, canForward) ->
                 if (scrolling && !automaticScroll) followTail = false
-                if (!scrolling && !canForward) followTail = true
+                if (restored && !scrolling && !canForward) followTail = true
             }
         }
         LaunchedEffect(list, followTail, chat.loading) {
@@ -264,7 +391,7 @@ private fun ColumnScope.ChatScreen(state: ClientState, vm: AgentViewModel, avail
             }
             if (chat.error != null) item("error") { ErrorBlock(chat.error, vm::reload, tr(S.reconnect)) }
         }
-        if (!followTail) TextButton({ followTail = true }, Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
+        if (!followTail && availableHeight >= 280.dp) TextButton({ followTail = true }, Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
             AppIcon(R.drawable.aw_down); Text(tr(S.latest_messages))
         }
         LaunchedEffect(followTail) {
@@ -274,7 +401,9 @@ private fun ColumnScope.ChatScreen(state: ClientState, vm: AgentViewModel, avail
             }
         }
     }
-    Composer(chat, state, vm, (availableHeight * .55f).coerceAtLeast(100.dp), onModels)
+    key(chat.conversation.id) {
+        Composer(chat, state, vm, (availableHeight * .55f).coerceAtLeast(136.dp), onModels)
+    }
 }
 
 @Composable
@@ -289,16 +418,52 @@ private fun Composer(chat: ChatState, state: ClientState, vm: AgentViewModel, ma
     val agent = state.agents.find { it.id == state.choice.agent }
     var projectsOpen by remember { mutableStateOf(false) }
     if (projectsOpen) ProjectSheet(state, vm) { projectsOpen = false }
-    ComposerSurface(maxHeight) {
-        if (chat.conversation.nativeControl) { Text(tr(S.desktop_controlled), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall); return@ComposerSurface }
-        if (chat.queued.isNotEmpty() || chat.pendingQueue != null) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(chat.queued, key = { it.id }) { item ->
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.widthIn(max = 260.dp)) {
-                    Text(tr(S.queued, item.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall)
+    val id = chat.conversation.id
+    var queueOpen by rememberSaveable(id) { mutableStateOf(false) }
+    val compactActions = LocalDensity.current.fontScale > 1.3f
+    val showQueue = chat.queueUncertain || (chat.running && chat.hasDraft)
+    if (chat.conversation.nativeControl) {
+        Text(tr(S.desktop_controlled), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    ComposerSurface(maxHeight, actions = {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            AttachmentPicker(chat, agent?.supportsImages == true, vm)
+            ComposerChip(agent?.label(state.choice.model)?.let(::compactModelLabel) ?: tr(S.choose_model),
+                onModels, Modifier.weight(1f), selected = true)
+            if (chat.running) {
+                TextButton(onClick = vm::stop, enabled = !chat.controlBusy && !chat.stopRequested && chat.controlId != null,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.heightIn(min = 48.dp)) {
+                    if (compactActions) AppIcon(R.drawable.aw_stop, tr(S.stop)) else Text(tr(S.stop_short))
                 }
             }
-            if (chat.pendingQueue != null) item { Text(tr(if (chat.queueUncertain) S.queue_uncertain else S.queue_adding), Modifier.padding(8.dp)) }
+            if (showQueue) {
+                Button(onClick = vm::queue, enabled = !chat.controlBusy && !chat.attachmentLoading,
+                    contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.heightIn(min = 48.dp)) {
+                    if (chat.queueUncertain) AppIcon(R.drawable.aw_refresh, tr(S.check_queue))
+                    else if (compactActions) AppIcon(R.drawable.aw_queue, tr(S.queue))
+                    else Text(tr(S.queue_short))
+                }
+            } else if (!chat.running) {
+                FilledIconButton(onClick = vm::send,
+                    enabled = chat.canSend && chat.hasDraft && agent?.available == true && !state.creating,
+                    modifier = Modifier.size(48.dp)) { AppIcon(R.drawable.aw_send, tr(S.send)) }
+            }
         }
+    }) {
+        if (chat.queued.isNotEmpty()) {
+            TextButton(onClick = { queueOpen = !queueOpen }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(tr(S.queue_count, chat.queued.size))
+                AppIcon(R.drawable.aw_down, tr(if (queueOpen) S.collapse else S.details))
+            }
+            if (queueOpen) chat.queued.forEachIndexed { index, item ->
+                Text("${index + 1}. ${item.text}", Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (chat.pendingQueue != null) Text(tr(if (chat.queueUncertain) S.queue_uncertain else S.queue_adding),
+            Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall)
         if (chat.queuePaused) Row(Modifier.padding(start = 8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(tr(S.queue_paused), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
             TextButton(vm::resumeQueue, enabled = !chat.running && !chat.controlBusy && chat.queued.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) { Text(tr(S.resume_queue)) }
@@ -315,18 +480,7 @@ private fun Composer(chat: ChatState, state: ClientState, vm: AgentViewModel, ma
             placeholder = { Text(tr(if (chat.running) S.followup_hint else S.message_hint)) }, maxLines = 5,
             colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            AttachmentPicker(chat, agent?.supportsImages == true, vm)
-            ComposerChip(agent?.label(state.choice.model)?.let(::compactModelLabel) ?: tr(S.choose_model), onModels, Modifier.weight(1f), selected = true)
-            if (chat.queueUncertain || (chat.running && chat.hasDraft)) ActionIcon(
-                if (chat.queueUncertain) R.drawable.aw_refresh else R.drawable.aw_queue,
-                tr(if (chat.queueUncertain) S.check_queue else S.queue), !chat.controlBusy && !chat.attachmentLoading, vm::queue)
-            FilledIconButton(onClick = if (chat.running) vm::stop else vm::send,
-                enabled = if (chat.running) !chat.controlBusy && !chat.stopRequested && chat.controlId != null
-                    else chat.canSend && chat.hasDraft && agent?.available == true && !state.creating, modifier = Modifier.size(48.dp)) {
-                AppIcon(if (chat.running) R.drawable.aw_stop else R.drawable.aw_send, tr(if (chat.running) S.stop else S.send))
-            }
-        }
+
     }
 }
 

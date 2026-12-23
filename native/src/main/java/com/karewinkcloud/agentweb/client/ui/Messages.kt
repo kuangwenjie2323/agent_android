@@ -204,7 +204,15 @@ private fun WorkTrace(blocks: List<ChatBlock>, live: Boolean, answerStarted: Boo
                             compactToolDiff(block)?.let { diff ->
                                 CodeBlock(diff, "diff")
                             }
-                            if (block.status == StepStatus.ERROR && !block.result.isNullOrBlank()) ErrorBlock(ClientError(block.result.take(2000)))
+                            if (block.status == StepStatus.ERROR && !block.result.isNullOrBlank()) {
+                                ErrorBlock(ClientError(block.result.take(2000)))
+                            } else if (!block.result.isNullOrBlank() && compactToolDiff(block) == null) {
+                                var showOutput by remember(block.id) { mutableStateOf(false) }
+                                TextButton(onClick = { showOutput = !showOutput }) {
+                                    Text(tr(if (showOutput) S.collapse else S.tool_output))
+                                }
+                                if (showOutput) CodeBlock(block.result.take(4000), "text")
+                            }
                         }
                         is ChatBlock.Thought -> {
                             TraceStep(tr(S.reasoning_summary), block.status, block.durationMs ?: if (running && block.startedAt > 0) now - block.startedAt else null)
@@ -225,7 +233,7 @@ private fun WorkTrace(blocks: List<ChatBlock>, live: Boolean, answerStarted: Boo
 })
 
 @Composable
-private fun TraceStep(title: String, status: StepStatus, duration: Long?) {
+internal fun TraceStep(title: String, status: StepStatus, duration: Long?) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
         Text(when (status) { StepStatus.COMPLETE -> "✓"; StepStatus.RUNNING -> "●"; StepStatus.ERROR -> "!"; StepStatus.INTERRUPTED -> "–" },
             color = if (status == StepStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)

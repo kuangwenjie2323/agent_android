@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -83,12 +84,19 @@ fun traceDurationMs(blocks: List<ChatBlock>): Long? {
 }
 
 @Composable
-internal fun TurnFooter(message: ChatMessage) {
+internal fun TurnFooter(message: ChatMessage, alwaysVisible: Boolean = false) {
     val steps = message.blocks.count { it is ChatBlock.Tool || it is ChatBlock.Thought }
     val footer = turnFooter(message.usage, traceDurationMs(message.blocks), steps,
         FooterLabels(stringResource(S.turn_input), stringResource(S.turn_output), stringResource(if (steps == 1) S.turn_one_step else S.turn_steps)))
-    if (footer.isNotEmpty()) Text(footer, style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (footer.isEmpty()) return
+    var expanded by rememberSaveable(message.id) { mutableStateOf(false) }
+    if (!alwaysVisible) {
+        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(if (expanded) S.collapse else S.turn_details), style = MaterialTheme.typography.labelMedium)
+        }
+    }
+    if (expanded || alwaysVisible) Text(footer, style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

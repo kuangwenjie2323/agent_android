@@ -66,7 +66,7 @@ internal fun ComfyThumbnail(job: ComfyJob, vm: ComfyViewModel, modifier: Modifie
     val output = job.outputs.firstOrNull { it.mime.startsWith("image/") }
     val bitmap = if (output != null) mediaState(job, output, vm, 480).value.bitmap else null
     Box(modifier.size(52.dp).clip(RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-        if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         else AppIcon(if (job.outputs.any { it.mime.startsWith("video/") }) R.drawable.aw_play else R.drawable.aw_create)
     }
 }

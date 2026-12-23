@@ -23,11 +23,15 @@ internal fun ScreenTitle(title: String, actions: @Composable RowScope.() -> Unit
 }
 
 @Composable
-internal fun ComposerSurface(maxHeight: Dp = 320.dp, content: @Composable ColumnScope.() -> Unit) {
+internal fun ComposerSurface(maxHeight: Dp = 320.dp, actions: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Column(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState()).padding(8.dp), content = content)
+        Column(Modifier.heightIn(max = maxHeight).padding(8.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+            actions?.invoke()
+        }
     }
 }
 

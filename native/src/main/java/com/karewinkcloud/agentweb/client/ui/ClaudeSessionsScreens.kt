@@ -21,7 +21,8 @@ private fun sessionTime(seconds: Long): String = runCatching {
 }.getOrDefault("")
 
 @Composable
-internal fun ColumnScope.ClaudeSessionsScreen(state: ClaudeListState, vm: AgentViewModel) {
+internal fun ColumnScope.ClaudeSessionsScreen(state: ClaudeListState, vm: AgentViewModel,
+    previewId: String?, chatId: String?, enabled: Boolean) {
     ScreenTitle("Claude Code")
     Text(tr(S.claude_subtitle), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
@@ -45,8 +46,11 @@ internal fun ColumnScope.ClaudeSessionsScreen(state: ClaudeListState, vm: AgentV
                 }
             }
             items(sessions, key = { it.id }) { session ->
-                Surface(onClick = { vm.openClaudeSession(session) }, shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)) {
+                val active = session.id == previewId || (chatId != null && session.linkedConversationId == chatId)
+                Surface(onClick = { if (!active) vm.openClaudeSession(session) }, enabled = enabled,
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp).semantics { selected = active }) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(session.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Text("${sessionTime(session.updatedAt)} · ${session.model}", style = MaterialTheme.typography.bodySmall,

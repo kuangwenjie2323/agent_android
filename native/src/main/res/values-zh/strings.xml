@@ -316,4 +316,14 @@
     <string name="fork_idempotency_conflict">此请求与之前的变体冲突，请重新加载并检查对话。</string>
     <string name="fork_request_failed">暂时无法确认变体结果，请重新加载并检查后再试。</string>
     <string name="turn_one_step">%1$d 步</string>
+    <string name="select_chat">选择一个会话</string>
+    <string name="select_session">选择一个 Claude Code 会话</string>
+    <string name="task_details">任务详情</string>
+    <string name="turn_details">用量与耗时</string>
+    <string name="queue_count">已排队 · %1$d 条</string>
+    <string name="queue_short">加入队列</string>
+    <string name="stop_short">停止</string>
+    <string name="tool_output">工具输出</string>
+    <string name="recent_tools">最近的工具调用</string>
+    <string name="preview_app">AgentWeb 预览版</string>
 </resources>

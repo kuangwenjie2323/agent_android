@@ -320,4 +320,14 @@
     <string name="fork_idempotency_conflict">This request conflicts with an earlier variant. Reload to check the conversation.</string>
     <string name="fork_request_failed">The variant could not be confirmed. Reload to check before trying again.</string>
     <string name="turn_one_step">%1$d step</string>
+    <string name="select_chat">Select a conversation</string>
+    <string name="select_session">Select a Claude Code session</string>
+    <string name="task_details">Task details</string>
+    <string name="turn_details">Usage and timing</string>
+    <string name="queue_count">Queued · %1$d</string>
+    <string name="queue_short">Queue</string>
+    <string name="stop_short">Stop</string>
+    <string name="tool_output">Tool output</string>
+    <string name="recent_tools">Recent tools</string>
+    <string name="preview_app">AgentWeb Preview</string>
 </resources>
