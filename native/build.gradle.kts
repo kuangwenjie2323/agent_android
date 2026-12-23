@@ -79,6 +79,12 @@ android {
         }
     }
     buildTypes {
+        if (providers.gradleProperty("uiPreview").orNull == "true") {
+            getByName("debug") {
+                applicationIdSuffix = ".preview"
+                versionNameSuffix = "-preview"
+            }
+        }
         getByName("release") {
             if (signingPath != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
