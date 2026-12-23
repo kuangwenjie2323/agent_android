@@ -1,0 +1,29 @@
+name: Adaptive UI preview
+on:
+  push:
+    branches: [ui/adaptive-agentweb]
+    paths:
+      - 'native/**'
+      - '.github/workflows/adaptive-preview.yml'
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: sdkmanager "platforms;android-36" "build-tools;36.1.0"
+      - run: bash gradlew --no-daemon -PuiPreview=true :native:testDebugUnitTest :native:assembleDebug :native:lintDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentWeb-preview
+          path: native/build/outputs/apk/debug/native-debug.apk
+          if-no-files-found: error
+          retention-days: 7
